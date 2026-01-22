@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Asistencia Docente</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="shortcut icon" href="favicon.png" type="image/x-icon">
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const QRAttendanceSystem = () => {
+            const [scanning, setScanning] = useState(false);
+            const [records, setRecords] = useState([]);
+            const [currentWeek, setCurrentWeek] = useState(1);
+            const [lastScan, setLastScan] = useState(null);
+            const videoRef = useRef(null);
+            const streamRef = useRef(null);
+
+            const ENTRY_TIME = { hour: 7, minute: 45 };
+            const CUTOFF_TIME = { hour: 15, minute: 0 }; // 3:00 PM
+            
+            const ALL_TEACHERS = [
+                "Juan Pérez García",
+                "María González López",
+                "Carlos Rodríguez Sánchez",
+                "Ana Martínez Torres",
+                "Luis Fernández Ruiz",
+                "Carmen Díaz Moreno",
+                "José López Jiménez",
+                "Patricia Sánchez Romero",
+                "Miguel Ángel Ramírez Cruz",
+                "Laura Benítez Ortiz",
+                "Francisco Vargas Muñoz",
+                "Elena Castro Herrera",
+                "Roberto Núñez Flores",
+                "Isabel Mendoza Rivas",
+                "Diego Torres Salazar",
+                "Gabriela Reyes Vega",
+                "Andrés Silva Campos",
+                "Sofía Morales Peña",
+                "Ricardo Gutiérrez Navarro"
+            ];
+
+            useEffect(() => {
+                const savedRecords = localStorage.getItem('attendanceRecords');
+                if (savedRecords) {
+                    setRecords(JSON.parse(savedRecords));
+                }
+            }, []);
+
+            const checkAttendanceStatus = (scanTime) => {
+                const scanDate = new Date(scanTime);
+                const entryLimit = new Date(scanDate);
+                entryLimit.setHours(ENTRY_TIME.hour, ENTRY_TIME.minute, 0, 0);
+
+                if (scanDate <= entryLimit) {
+                    return { status: 'TEMPRANO', color: 'text-green-600', bgColor: 'bg-green-100' };
+                } else {
+                    return { status: 'TARDE', color: 'text-red-600', bgColor: 'bg-red-100' };
+                }
+            };
+
+            const getWeekNumber = (date) => {
+                const startOfYear = new Date(date.getFullYear(), 0, 1);
+                const days = Math.floor((date - startOfYear) / (24 * 60 * 60 * 1000));
+                return Math.ceil((days + startOfYear.getDay() + 1) / 7);
+            };
+
+            const startScanning = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ 
+                        video: { facingMode: 'environment' } 
+                    });
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = stream;
+                        streamRef.current = stream;
+                    }
+                    setScanning(true);
+                } catch (err) {
+                    alert('No se pudo acceder a la cámara. Por favor, permite el acceso.');
+                }
+            };
+
+            const stopScanning = () => {
+                if (streamRef.current) {
+                    streamRef.current.getTracks().forEach(track => track.stop());
+                }
+                setScanning(false);
+            };
+
+            const handleManualEntry = () => {
+                const teacherName = prompt('Ingrese el nombre completo del docente:');
+                if (teacherName && teacherName.trim()) {
+                    processScan(teacherName.trim());
+                }
+            };
+
+            const handleRefresh = () => {
+                if (window.confirm('¿Estás seguro que quieres refrescar? Esto borrará todos los registros de asistencia.')) {
+                    localStorage.removeItem('attendanceRecords');
+                    setRecords([]);
+                    setLastScan(null);
+                    setCurrentWeek(1);
+                    alert('Sistema reiniciado correctamente');
+                }
+            };
+
+            const processScan = (teacherName) => {
+                const now = new Date();
+                const week = getWeekNumber(now);
+                const status = checkAttendanceStatus(now);
+
+                const newRecord = {
+                    id: Date.now(),
+                    name: teacherName,
+                    date: now.toISOString(),
+                    time: now.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }),
+                    week: week,
+                    status: status.status,
+                    color: status.color,
+                    bgColor: status.bgColor
+                };
+
+                const updatedRecords = [...records, newRecord];
+                setRecords(updatedRecords);
+                localStorage.setItem('attendanceRecords', JSON.stringify(updatedRecords));
+                setLastScan(newRecord);
+
+                setTimeout(() => setLastScan(null), 5000);
+            };
+
+            const exportToExcel = () => {
+                const today = new Date();
+                const todayStr = today.toDateString();
+                
+                // Verificar si es después de las 3 PM
+                const isPastCutoff = today.getHours() >= CUTOFF_TIME.hour;
+                
+                // Obtener registros del día de hoy
+                const todayRecords = records.filter(r => {
+                    const rDate = new Date(r.date).toDateString();
+                    return rDate === todayStr;
+                });
+                
+                // Crear objeto de asistencia con todos los docentes
+                const attendanceMap = {};
+                ALL_TEACHERS.forEach(teacher => {
+                    attendanceMap[teacher] = 'NO VINO';
+                });
+                
+                // Actualizar con los registros escaneados
+                todayRecords.forEach(r => {
+                    attendanceMap[r.name] = r.status;
+                });
+                
+                // Si es después de las 3 PM y el docente no escaneó, marcarlo como NO VINO
+                if (isPastCutoff) {
+                    ALL_TEACHERS.forEach(teacher => {
+                        if (attendanceMap[teacher] !== 'TEMPRANO' && attendanceMap[teacher] !== 'TARDE') {
+                            attendanceMap[teacher] = 'NO VINO';
+                        }
+                    });
+                }
+                
+                // Crear CSV con formato de tabla
+                let csvContent = '\uFEFF'; // BOM para UTF-8
+                csvContent += '=== REGISTRO DE ASISTENCIA DOCENTE ===\n';
+                csvContent += `Fecha: ${today.toLocaleDateString('es-PE')}\n`;
+                csvContent += `Hora de generación: ${today.toLocaleTimeString('es-PE')}\n\n`;
+                
+                csvContent += 'NOMBRE DEL DOCENTE,ESTADO\n';
+                
+                ALL_TEACHERS.forEach(teacher => {
+                    const status = attendanceMap[teacher];
+                    csvContent += `"${teacher}",${status}\n`;
+                });
+                
+                // Agregar resumen
+                csvContent += '\n=== RESUMEN DEL DÍA ===\n';
+                const temprano = Object.values(attendanceMap).filter(s => s === 'TEMPRANO').length;
+                const tarde = Object.values(attendanceMap).filter(s => s === 'TARDE').length;
+                const noVino = Object.values(attendanceMap).filter(s => s === 'NO VINO').length;
+                
+                csvContent += `Total Docentes:,${ALL_TEACHERS.length}\n`;
+                csvContent += `Llegaron Temprano:,${temprano}\n`;
+                csvContent += `Llegaron Tarde:,${tarde}\n`;
+                csvContent += `No Vinieron:,${noVino}\n`;
+                
+                // Agregar resumen mensual
+                csvContent += '\n\n=== RESUMEN MENSUAL ===\n';
+                csvContent += 'Nombre,Total Asistencias,Llegadas Tempranas,Llegadas Tardes,Ausencias\n';
+
+                const monthlyStats = {};
+                ALL_TEACHERS.forEach(teacher => {
+                    monthlyStats[teacher] = { total: 0, temprano: 0, tarde: 0, ausencias: 0 };
+                });
+                
+                records.forEach(r => {
+                    if (monthlyStats[r.name]) {
+                        monthlyStats[r.name].total++;
+                        if (r.status === 'TEMPRANO') monthlyStats[r.name].temprano++;
+                        if (r.status === 'TARDE') monthlyStats[r.name].tarde++;
+                    }
+                });
+
+                ALL_TEACHERS.forEach(teacher => {
+                    const s = monthlyStats[teacher];
+                    csvContent += `"${teacher}",${s.total},${s.temprano},${s.tarde},${s.ausencias}\n`;
+                });
+
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `asistencia_docentes_${today.toISOString().split('T')[0]}.csv`;
+                link.click();
+            };
+
+            const getMonthlyStats = () => {
+                const stats = {};
+                records.forEach(r => {
+                    if (!stats[r.name]) {
+                        stats[r.name] = { temprano: 0, tarde: 0, total: 0 };
+                    }
+                    stats[r.name].total++;
+                    if (r.status === 'TEMPRANO') stats[r.name].temprano++;
+                    if (r.status === 'TARDE') stats[r.name].tarde++;
+                });
+                return stats;
+            };
+
+            const weekRecords = records.filter(r => r.week === currentWeek);
+            const monthlyStats = getMonthlyStats();return (
+                <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-800 p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="bg-gradient-to-r from-slate-800 to-blue-900 rounded-2xl shadow-2xl p-8 mb-8 border border-slate-700">
+                            <div className="flex justify-between items-center">
+                                <div>
+                                    <h1 className="text-4xl font-bold text-white mb-3 tracking-tight">
+                                        Sistema de Control de Asistencia
+                                    </h1>
+                                    <div className="flex gap-6 text-slate-300">
+                                        <p className="flex items-center gap-2">
+                                            <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
+                                            Hora de entrada: 7:45 AM
+                                        </p>
+                                        <p className="flex items-center gap-2">
+                                            <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
+                                            Total docentes: {ALL_TEACHERS.length}
+                                        </p>
+                                    </div>
+                                </div>
+                                <button
+                                    onClick={handleRefresh}
+                                    className="bg-gradient-to-r from-red-600 to-red-700 text-white py-3 px-8 rounded-xl font-semibold hover:from-red-700 hover:to-red-800 transition-all duration-200 shadow-lg hover:shadow-xl border border-red-500"
+                                >
+                                    ↻ Reiniciar Sistema
+                                </button>
+                            </div>
+                        </div>
+
+                        {lastScan && (
+                            <div className={`${lastScan.status === 'TEMPRANO' ? 'bg-gradient-to-r from-emerald-600 to-green-700' : 'bg-gradient-to-r from-red-600 to-rose-700'} rounded-2xl p-8 mb-8 shadow-2xl border ${lastScan.status === 'TEMPRANO' ? 'border-emerald-500' : 'border-red-500'}`}>
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <p className="text-white text-3xl font-bold mb-2">
+                                            {lastScan.status === 'TEMPRANO' ? '✓ REGISTRO EXITOSO' : '⚠ LLEGADA TARDÍA'}
+                                        </p>
+                                        <p className="text-white text-xl font-semibold mb-1">{lastScan.name}</p>
+                                        <p className="text-white/80 text-lg">Hora de registro: {lastScan.time}</p>
+                                    </div>
+                                    <div className="text-white text-6xl opacity-20">
+                                        {lastScan.status === 'TEMPRANO' ? '✓' : '!'}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="grid md:grid-cols-2 gap-8 mb-8">
+                            <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-2xl p-8 border border-slate-700">
+                                <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
+                                    <span className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center text-xl">📷</span>
+                                    Control de Acceso
+                                </h2>
+                                
+                                {!scanning ? (
+                                    <div className="space-y-4">
+                                        <button
+                                            onClick={startScanning}
+                                            className="w-full bg-gradient-to-r from-blue-600 to-blue-700 text-white py-4 px-6 rounded-xl font-semibold hover:from-blue-700 hover:to-blue-800 transition-all duration-200 shadow-lg hover:shadow-xl border border-blue-500"
+                                        >
+                                            Iniciar Escaneo QR
+                                        </button>
+                                        <button
+                                            onClick={handleManualEntry}
+                                            className="w-full bg-gradient-to-r from-slate-600 to-slate-700 text-white py-4 px-6 rounded-xl font-semibold hover:from-slate-700 hover:to-slate-800 transition-all duration-200 shadow-lg hover:shadow-xl border border-slate-500"
+                                        >
+                                            Registro Manual
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div>
+                                        <video
+                                            ref={videoRef}
+                                            autoPlay
+                                            playsInline
+                                            className="w-full rounded-xl mb-4 border-2 border-slate-600"
+                                        />
+                                        <button
+                                            onClick={stopScanning}
+                                            className="w-full bg-gradient-to-r from-red-600 to-red-700 text-white py-4 px-6 rounded-xl font-semibold hover:from-red-700 hover:to-red-800 transition-all duration-200 shadow-lg hover:shadow-xl border border-red-500"
+                                        >
+                                            Detener Escaneo
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-2xl p-8 border border-slate-700">
+                                <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
+                                    <span className="w-10 h-10 bg-purple-600 rounded-lg flex items-center justify-center text-xl">📊</span>
+                                    Resumen del Día
+                                </h2>
+                                <div className="grid grid-cols-2 gap-6">
+                                    <div className="bg-gradient-to-br from-emerald-600 to-green-700 p-6 rounded-xl shadow-lg border border-emerald-500">
+                                        <p className="text-emerald-100 font-semibold mb-2 text-sm uppercase tracking-wide">A Tiempo</p>
+                                        <p className="text-5xl font-bold text-white">
+                                            {records.filter(r => {
+                                                const today = new Date().toDateString();
+                                                const rDate = new Date(r.date).toDateString();
+                                                return rDate === today && r.status === 'TEMPRANO';
+                                            }).length}
+                                        </p>
+                                    </div>
+                                    <div className="bg-gradient-to-br from-red-600 to-rose-700 p-6 rounded-xl shadow-lg border border-red-500">
+                                        <p className="text-red-100 font-semibold mb-2 text-sm uppercase tracking-wide">Tardanzas</p>
+                                        <p className="text-5xl font-bold text-white">
+                                            {records.filter(r => {
+                                                const today = new Date().toDateString();
+                                                const rDate = new Date(r.date).toDateString();
+                                                return rDate === today && r.status === 'TARDE';
+                                            }).length}
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-2xl p-8 mb-8 border border-slate-700">
+                            <div className="flex justify-between items-center mb-6">
+                                <h2 className="text-2xl font-bold text-white flex items-center gap-3">
+                                    <span className="w-10 h-10 bg-indigo-600 rounded-lg flex items-center justify-center text-xl">📅</span>
+                                    Registro Semanal - Semana {currentWeek}
+                                </h2>
+                                <div className="flex gap-3">
+                                    <button
+                                        onClick={() => setCurrentWeek(Math.max(1, currentWeek - 1))}
+                                        className="px-6 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-600 transition-all font-semibold border border-slate-600"
+                                    >
+                                        ← Anterior
+                                    </button>
+                                    <button
+                                        onClick={() => setCurrentWeek(currentWeek + 1)}
+                                        className="px-6 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-600 transition-all font-semibold border border-slate-600"
+                                    >
+                                        Siguiente →
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div className="overflow-x-auto">
+                                <table className="w-full">
+                                    <thead>
+                                        <tr className="bg-slate-700/50 border-b border-slate-600">
+                                            <th className="px-6 py-4 text-left text-slate-200 font-semibold">Nombre del Docente</th>
+                                            <th className="px-6 py-4 text-left text-slate-200 font-semibold">Fecha</th>
+                                            <th className="px-6 py-4 text-left text-slate-200 font-semibold">Hora</th>
+                                            <th className="px-6 py-4 text-left text-slate-200 font-semibold">Estado</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {weekRecords.length === 0 ? (
+                                            <tr>
+                                                <td colSpan="4" className="text-center py-12 text-slate-400 text-lg">
+                                                    No hay registros para esta semana
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            weekRecords.map(record => (
+                                                <tr key={record.id} className="border-b border-slate-700 hover:bg-slate-700/30 transition-colors">
+                                                    <td className="px-6 py-4 font-semibold text-white">{record.name}</td>
+                                                    <td className="px-6 py-4 text-slate-300">
+                                                        {new Date(record.date).toLocaleDateString('es-PE')}
+                                                    </td>
+                                                    <td className="px-6 py-4 text-slate-300">{record.time}</td>
+                                                    <td className="px-6 py-4">
+                                                        <span className={`px-4 py-2 rounded-lg text-sm font-bold ${record.status === 'TEMPRANO' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
+                                                            {record.status}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-2xl p-8 mb-8 border border-slate-700">
+                            <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
+                                <span className="w-10 h-10 bg-amber-600 rounded-lg flex items-center justify-center text-xl">📈</span>
+                                Estadísticas Mensuales
+                            </h2>
+                            <div className="overflow-x-auto">
+                                <table className="w-full">
+                                    <thead>
+                                        <tr className="bg-slate-700/50 border-b border-slate-600">
+                                            <th className="px-6 py-4 text-left text-slate-200 font-semibold">Docente</th>
+                                            <th className="px-6 py-4 text-center text-slate-200 font-semibold">Total</th>
+                                            <th className="px-6 py-4 text-center text-slate-200 font-semibold">A Tiempo</th>
+                                            <th className="px-6 py-4 text-center text-slate-200 font-semibold">Tardanzas</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {Object.keys(monthlyStats).length === 0 ? (
+                                            <tr>
+                                                <td colSpan="4" className="text-center py-12 text-slate-400 text-lg">
+                                                    No hay registros disponibles
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            Object.keys(monthlyStats).map(name => (
+                                                <tr key={name} className="border-b border-slate-700 hover:bg-slate-700/30 transition-colors">
+                                                    <td className="px-6 py-4 font-semibold text-white">{name}</td>
+                                                    <td className="px-6 py-4 text-center text-slate-200 font-semibold text-lg">{monthlyStats[name].total}</td>
+                                                    <td className="px-6 py-4 text-center">
+                                                        <span className="text-emerald-400 font-bold text-lg">{monthlyStats[name].temprano}</span>
+                                                    </td>
+                                                    <td className="px-6 py-4 text-center">
+                                                        <span className="text-red-400 font-bold text-lg">{monthlyStats[name].tarde}</span>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <button
+                            onClick={exportToExcel}
+                            className="w-full bg-gradient-to-r from-green-600 to-emerald-700 text-white py-5 px-8 rounded-2xl font-bold hover:from-green-700 hover:to-emerald-800 transition-all duration-200 text-lg shadow-2xl hover:shadow-3xl border border-green-500 flex items-center justify-center gap-3"
+                        >
+                            <span className="text-2xl">📥</span>
+                            Exportar Reporte a Excel (CSV)
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<QRAttendanceSystem />, document.getElementById('root'));
+    </script>
+</body>
+</html>
